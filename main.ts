@@ -21,9 +21,10 @@ export default class TogglePlugin extends Plugin {
         await this.loadSettings();
 
         this.registerEditorExtension(toggleExtension);
-        this.registerMarkdownPostProcessor(async (el, ctx) => {
+        // [PRD 4.1.1] 읽기 모드 및 외부 미리보기(MarkdownRenderer) 후처리기 동기 등록 (비동기 깜빡임 제거)
+        this.registerMarkdownPostProcessor((el, ctx) => {
             try {
-                await readingModeProcessor(el, ctx);
+                readingModeProcessor(el, ctx);
             } catch (error) {
                 console.error("Toggle reading mode error:", error);
             }

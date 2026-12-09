@@ -737,156 +737,608 @@ var toggleExtension = [
 
 // reading_mode_processor.ts
 var import_obsidian2 = require("obsidian");
-var START_TAG2 = "|> ";
+var START_TAG2 = "|>";
 var END_TAG2 = "<|";
-function parseLevels(text) {
+var HEADER_REGEX = /^\s*(#{1,6})(?:\s|$)/;
+var CODEBLOCK_TOGGLE_REGEX = /^(?:```|~~~)(.*?)>\s*$/;
+var FENCE_REGEX = /^(```|~~~)/;
+var lastParsedText = "";
+var lastParsedResult = null;
+var containerFoldStates = /* @__PURE__ */ new WeakMap();
+function getFoldState(root) {
+  let set = containerFoldStates.get(root);
+  if (!set) {
+    set = /* @__PURE__ */ new Set();
+    containerFoldStates.set(root, set);
+  }
+  return set;
+}
+function parseDocumentToggles(text) {
+  if (text === lastParsedText && lastParsedResult) {
+    return lastParsedResult;
+  }
   const lines = text.split(/\r\n|\r|\n/);
-  const levels = new Int32Array(lines.length).fill(0);
-  const rounds = lines.map(() => "");
+  const lineCount = lines.length;
+  const levels = new Array(lineCount).fill(0);
+  const ancestorBodyIds = Array.from({ length: lineCount }, () => []);
+  const rangeByStartLine = /* @__PURE__ */ new Map();
+  const endLineLevel = /* @__PURE__ */ new Map();
   const openStack = [];
   const validRanges = [];
-  for (let i = 0; i < lines.length; i++) {
+  let inCodeBlock = false;
+  let activeFence = "";
+  for (let i = 0; i < lineCount; i++) {
     const lineText = lines[i];
-    if (lineText.trimStart().startsWith(START_TAG2)) {
+    const trimmed = lineText.trimStart();
+    const fenceMatch = trimmed.match(FENCE_REGEX);
+    if (fenceMatch) {
+      if (!inCodeBlock) {
+        inCodeBlock = true;
+        activeFence = fenceMatch[1];
+      } else if (trimmed.startsWith(activeFence)) {
+        inCodeBlock = false;
+        activeFence = "";
+      }
+      continue;
+    }
+    if (inCodeBlock)
+      continue;
+    if (lineText.startsWith(START_TAG2)) {
       openStack.push(i);
-    } else if (lineText.trimStart().startsWith(END_TAG2)) {
+    } else if (lineText.startsWith(END_TAG2)) {
       if (openStack.length > 0) {
         const start = openStack.pop();
         validRanges.push({ start, end: i });
       }
     }
   }
-  const diff = new Int32Array(lines.length + 1);
-  for (const range of validRanges) {
-    if (range.end >= range.start) {
-      diff[range.start]++;
-      diff[range.end + 1]--;
-      rounds[range.start] = "top";
-      rounds[range.end] = "bot";
-    }
+  validRanges.sort((a, b) => a.start - b.start);
+  const diff = new Int32Array(lineCount + 1);
+  for (const r of validRanges) {
+    diff[r.start]++;
+    diff[r.end + 1]--;
   }
   let currentLevel = 0;
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; i < lineCount; i++) {
     currentLevel += diff[i];
     levels[i] = currentLevel;
   }
-  return { levels: Array.from(levels), rounds };
-}
-async function readingModeProcessor(el, ctx) {
-  const sectionInfo = ctx.getSectionInfo(el);
-  if (!sectionInfo)
-    return;
-  const file = app.vault.getAbstractFileByPath(ctx.sourcePath);
-  if (!(file instanceof import_obsidian2.TFile))
-    return;
-  const fileText = await app.vault.cachedRead(file);
-  const { levels, rounds } = parseLevels(fileText);
-  const lines = fileText.split(/\r\n|\r|\n/);
-  const startLine = sectionInfo.lineStart;
-  const endLine = sectionInfo.lineEnd;
-  let currentLine = startLine;
-  const children = Array.from(el.children);
-  for (const child of children) {
-    if (currentLine > endLine)
-      break;
-    const lineLevel = levels[currentLine];
-    const roundType = rounds[currentLine];
-    const lineText = fileText.split(/\r\n|\r|\n/)[currentLine];
-    if (lineLevel > 0) {
-      const safeLevel = Math.min(lineLevel, 8);
-      child.classList.add("toggle-bg", `toggle-bg-level-${safeLevel}`);
-      if (roundType === "top")
-        child.classList.add("toggle-round-top");
-      if (roundType === "bot")
-        child.classList.add("toggle-round-bot");
+  for (const r of validRanges) {
+    const startText = lines[r.start];
+    const contentAfter = startText.slice(START_TAG2.length);
+    const headerMatch = contentAfter.match(HEADER_REGEX);
+    const level = Math.min(levels[r.start], 8);
+    rangeByStartLine.set(r.start, {
+      id: r.start,
+      startLine: r.start,
+      endLine: r.end,
+      level,
+      isHeader: !!headerMatch,
+      headerLevel: headerMatch ? headerMatch[1].length : 0
+    });
+    endLineLevel.set(r.end, level);
+    for (let lineIdx = r.start + 1; lineIdx <= r.end; lineIdx++) {
+      ancestorBodyIds[lineIdx].push(r.start);
     }
-    const trimmedSource = lineText.trimStart();
-    if (trimmedSource.startsWith(START_TAG2)) {
-      const contentAfter = trimmedSource.slice(START_TAG2.length);
-      const headerMatch = contentAfter.match(/^\s*(#{1,6})\s/);
+  }
+  const result = {
+    lines,
+    levels,
+    rangeByStartLine,
+    endLineLevel,
+    ancestorBodyIds
+  };
+  lastParsedText = text;
+  lastParsedResult = result;
+  return result;
+}
+function findScopeRoot(el) {
+  var _a;
+  const previewSizer = el.closest(".markdown-preview-sizer");
+  if (previewSizer instanceof HTMLElement)
+    return previewSizer;
+  const rendered = el.closest(".markdown-rendered");
+  if (rendered instanceof HTMLElement)
+    return rendered;
+  return (_a = el.parentElement) != null ? _a : el;
+}
+function syncFoldVisibility(root, foldedSet) {
+  const bodyNodes = root.querySelectorAll("[data-toggle-ancestors]");
+  bodyNodes.forEach((node) => {
+    const raw = node.dataset.toggleAncestors;
+    if (!raw)
+      return;
+    const ancestors = raw.split(",");
+    let shouldHide = false;
+    for (const idStr of ancestors) {
+      if (foldedSet.has(Number(idStr))) {
+        shouldHide = true;
+        break;
+      }
+    }
+    if (shouldHide) {
+      node.classList.add("toggle-reading-hidden");
+    } else {
+      node.classList.remove("toggle-reading-hidden");
+    }
+  });
+}
+function applyInitialFoldState(node, ancestorIds, foldedSet) {
+  if (ancestorIds.length === 0)
+    return;
+  node.dataset.toggleAncestors = ancestorIds.join(",");
+  for (const id of ancestorIds) {
+    if (foldedSet.has(id)) {
+      node.classList.add("toggle-reading-hidden");
+      return;
+    }
+  }
+  if (!node.isConnected) {
+    window.requestAnimationFrame(() => {
+      if (!node.isConnected)
+        return;
+      const mountedRoot = findScopeRoot(node);
+      const mountedFoldSet = containerFoldStates.get(mountedRoot);
+      if (!mountedFoldSet || mountedFoldSet.size === 0)
+        return;
+      for (const id of ancestorIds) {
+        if (mountedFoldSet.has(id)) {
+          node.classList.add("toggle-reading-hidden");
+          break;
+        }
+      }
+    });
+  }
+}
+function stripStartTagPrefix(container, isHeader) {
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const firstTextNode = walker.nextNode();
+  if (!firstTextNode || !firstTextNode.nodeValue)
+    return;
+  const val = firstTextNode.nodeValue;
+  const tagIdx = val.indexOf(START_TAG2);
+  if (tagIdx === -1)
+    return;
+  let after = val.slice(tagIdx + START_TAG2.length);
+  if (isHeader) {
+    after = after.replace(/^\s*#{1,6}\s*/, "");
+  } else {
+    after = after.replace(/^ /, "");
+  }
+  firstTextNode.nodeValue = val.slice(0, tagIdx) + after;
+}
+function stripEndTagText(container) {
+  var _a;
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const textNodes = [];
+  let node;
+  while (node = walker.nextNode()) {
+    textNodes.push(node);
+  }
+  for (const textNode of textNodes) {
+    if (textNode.nodeValue && textNode.nodeValue.includes(END_TAG2)) {
+      textNode.nodeValue = textNode.nodeValue.replace(/(^|\n)\s*<\|/g, "$1");
+      if (textNode.nodeValue.trim() === "") {
+        const prev = textNode.previousSibling;
+        if (prev && prev.nodeType === Node.ELEMENT_NODE && prev.tagName === "BR") {
+          (_a = prev.parentNode) == null ? void 0 : _a.removeChild(prev);
+        }
+      }
+    }
+  }
+}
+function decorateToggleHeader(headerEl, targetContentEl, toggleId, level, isHeader, headerLevel, getCopyText, getRoot) {
+  const safeLevel = Math.min(Math.max(level, 1), 8);
+  headerEl.classList.add(
+    "toggle-reading-block",
+    "toggle-reading-header",
+    "toggle-bg",
+    `toggle-bg-level-${safeLevel}`,
+    "toggle-round-top",
+    "u-relative"
+  );
+  headerEl.dataset.toggleId = String(toggleId);
+  stripStartTagPrefix(targetContentEl, isHeader);
+  if (isHeader && headerLevel >= 1 && headerLevel <= 6) {
+    headerEl.classList.add("toggle-header-line");
+    targetContentEl.classList.add(`toggle-header-${headerLevel}`);
+  } else {
+    headerEl.classList.add("toggle-standard-line");
+  }
+  const triangle = createSpan({
+    cls: isHeader ? "toggle-widget toggle-reading-header-arrow" : "toggle-widget",
+    text: "\u25B6"
+  });
+  const initialRoot = getRoot();
+  const initialFoldSet = getFoldState(initialRoot);
+  if (initialFoldSet.has(toggleId)) {
+    triangle.classList.add("is-folded");
+    headerEl.classList.add("toggle-folded", "toggle-round-bot");
+  } else if (!headerEl.isConnected) {
+    window.requestAnimationFrame(() => {
+      if (!headerEl.isConnected)
+        return;
+      const mountedFoldSet = containerFoldStates.get(getRoot());
+      if (mountedFoldSet && mountedFoldSet.has(toggleId)) {
+        triangle.classList.add("is-folded");
+        headerEl.classList.add("toggle-folded", "toggle-round-bot");
+      }
+    });
+  }
+  triangle.onclick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const root = getRoot();
+    const foldedSet = getFoldState(root);
+    if (foldedSet.has(toggleId)) {
+      foldedSet.delete(toggleId);
+      triangle.classList.remove("is-folded");
+      headerEl.classList.remove("toggle-folded", "toggle-round-bot");
+    } else {
+      foldedSet.add(toggleId);
+      triangle.classList.add("is-folded");
+      headerEl.classList.add("toggle-folded", "toggle-round-bot");
+    }
+    syncFoldVisibility(root, foldedSet);
+  };
+  targetContentEl.insertBefore(triangle, targetContentEl.firstChild);
+  const copyBtn = createSpan({ cls: "toggle-copy-btn" });
+  const icon = (0, import_obsidian2.getIcon)("copy");
+  if (icon) {
+    copyBtn.appendChild(icon);
+  } else {
+    copyBtn.textContent = "Copy";
+  }
+  copyBtn.onclick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const textToCopy = getCopyText();
+    void navigator.clipboard.writeText(textToCopy).then(() => {
+      new import_obsidian2.Notice("Copied to clipboard");
+    }).catch((err) => {
+      console.error("Failed to copy: ", err);
+      new import_obsidian2.Notice("Copy failed");
+    });
+  };
+  headerEl.appendChild(copyBtn);
+}
+function splitParagraphIntoLines(p) {
+  const groups = [[]];
+  const childNodes = Array.from(p.childNodes);
+  for (const node of childNodes) {
+    if (node.nodeType === Node.ELEMENT_NODE && node.tagName === "BR") {
+      groups.push([]);
+      continue;
+    }
+    if (node.nodeType === Node.TEXT_NODE && node.nodeValue && node.nodeValue.includes("\n")) {
+      const parts = node.nodeValue.split("\n");
+      for (let i = 0; i < parts.length; i++) {
+        if (i > 0)
+          groups.push([]);
+        if (parts[i].length > 0) {
+          groups[groups.length - 1].push(document.createTextNode(parts[i]));
+        }
+      }
+      continue;
+    }
+    groups[groups.length - 1].push(node);
+  }
+  return groups;
+}
+function enhanceCodeBlockToggle(pre, language) {
+  if (pre.classList.contains("toggle-reading-codeblock"))
+    return;
+  const codeEl = pre.querySelector("code");
+  if (!codeEl)
+    return;
+  pre.classList.add("toggle-reading-codeblock", "u-relative");
+  const headerBar = createDiv({ cls: "toggle-reading-codeblock-header" });
+  const triangle = createSpan({
+    cls: "toggle-widget toggle-codeblock",
+    text: "\u25B6"
+  });
+  triangle.onclick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const isNowFolded = !pre.classList.contains("is-folded");
+    if (isNowFolded) {
+      pre.classList.add("is-folded");
+      triangle.classList.add("is-folded");
+      copyBtn.classList.add("is-folded");
+    } else {
+      pre.classList.remove("is-folded");
+      triangle.classList.remove("is-folded");
+      copyBtn.classList.remove("is-folded");
+    }
+  };
+  headerBar.appendChild(triangle);
+  const copyBtn = createSpan();
+  if (language) {
+    copyBtn.className = "toggle-lang-badge";
+    copyBtn.textContent = language;
+    copyBtn.title = "Click to copy";
+  } else {
+    copyBtn.className = "toggle-copy-btn always-visible";
+    const icon = (0, import_obsidian2.getIcon)("copy");
+    if (icon) {
+      copyBtn.appendChild(icon);
+    } else {
+      copyBtn.textContent = "Copy";
+    }
+  }
+  copyBtn.onclick = (e) => {
+    var _a;
+    e.preventDefault();
+    e.stopPropagation();
+    const codeText = (_a = codeEl.textContent) != null ? _a : "";
+    void navigator.clipboard.writeText(codeText).then(() => {
+      new import_obsidian2.Notice("Copied to clipboard");
+    }).catch((err) => {
+      console.error("Failed to copy: ", err);
+      new import_obsidian2.Notice("Copy failed");
+    });
+  };
+  headerBar.appendChild(copyBtn);
+  pre.insertBefore(headerBar, pre.firstChild);
+}
+function processWithoutSectionInfo(el) {
+  var _a, _b, _c, _d;
+  const rawText = (_a = el.textContent) != null ? _a : "";
+  const hasToggleTag = rawText.includes(START_TAG2) || rawText.includes(END_TAG2);
+  const codeBlockNodes = el.querySelectorAll("pre");
+  if (!hasToggleTag && codeBlockNodes.length === 0)
+    return;
+  codeBlockNodes.forEach((pre) => {
+    const codeEl = pre.querySelector("code");
+    if (!codeEl)
+      return;
+    for (const cls of Array.from(codeEl.classList)) {
+      const match = cls.match(/^language-(.*?)>$/);
+      if (match) {
+        enhanceCodeBlockToggle(pre, match[1].trim());
+        break;
+      }
+    }
+  });
+  if (!hasToggleTag)
+    return;
+  const initialChildren = Array.from(el.children);
+  for (const child of initialChildren) {
+    if (child.tagName !== "P")
+      continue;
+    const txt = (_b = child.textContent) != null ? _b : "";
+    if (!txt.includes(START_TAG2) && !txt.includes(END_TAG2))
+      continue;
+    const hasLineBreak = child.querySelector("br") !== null || txt.includes("\n");
+    if (!hasLineBreak)
+      continue;
+    const lineGroups = splitParagraphIntoLines(child);
+    if (lineGroups.length <= 1)
+      continue;
+    for (const nodes of lineGroups) {
+      const lineDiv = createDiv({ cls: "toggle-reading-line" });
+      const p = createEl("p");
+      for (const n of nodes)
+        p.appendChild(n);
+      lineDiv.appendChild(p);
+      el.insertBefore(lineDiv, child);
+    }
+    child.remove();
+  }
+  const blocks = Array.from(el.children);
+  const openStack = [];
+  let nextLocalId = 1;
+  for (const block of blocks) {
+    const text = (_c = block.textContent) != null ? _c : "";
+    const isParagraphLike = block.tagName === "P" || block.classList.contains("toggle-reading-line");
+    if (isParagraphLike && text.startsWith(START_TAG2)) {
+      const toggleId = nextLocalId++;
+      const ancestorIds = openStack.map((t) => t.id);
+      const level = openStack.length + 1;
+      const contentAfter = text.slice(START_TAG2.length);
+      const headerMatch = contentAfter.match(HEADER_REGEX);
       const isHeader = !!headerMatch;
-      const walker = document.createTreeWalker(child, NodeFilter.SHOW_TEXT);
-      const firstTextNode = walker.nextNode();
-      if (firstTextNode && firstTextNode.nodeValue) {
-        if (firstTextNode.nodeValue.trimStart().startsWith("|>")) {
-          const originalVal = firstTextNode.nodeValue;
-          const triggerIdx = originalVal.indexOf("|>");
-          if (triggerIdx !== -1) {
-            const afterText = originalVal.substring(triggerIdx + 2);
-            const beforeText = originalVal.substring(0, triggerIdx);
-            firstTextNode.nodeValue = beforeText + (isHeader ? "" : "");
-            if (!isHeader) {
-              const triangle = createSpan({
-                cls: "toggle-widget",
-                text: "\u25B6"
-              });
-              if (firstTextNode.parentNode) {
-                firstTextNode.parentNode.insertBefore(triangle, firstTextNode.nextSibling);
-                const textNodeAfter = document.createTextNode(afterText);
-                firstTextNode.parentNode.insertBefore(textNodeAfter, triangle.nextSibling);
-              }
-            } else {
-              if (headerMatch) {
-                const cleanTitle = afterText.replace(/^\s*#{1,6}\s/, "");
-                if (firstTextNode.parentNode) {
-                  const textNodeAfter = document.createTextNode(cleanTitle);
-                  firstTextNode.parentNode.insertBefore(textNodeAfter, firstTextNode.nextSibling);
-                }
-                const level = headerMatch[1].length;
-                child.classList.add(`cm-header`, `cm-header-${level}`, `toggle-header-${level}`);
-              } else {
-                if (firstTextNode.parentNode) {
-                  const textNodeAfter = document.createTextNode(afterText);
-                  firstTextNode.parentNode.insertBefore(textNodeAfter, firstTextNode.nextSibling);
-                }
-              }
-            }
-          }
-        }
+      const headerLevel = headerMatch ? headerMatch[1].length : 0;
+      const openEntry = { id: toggleId, level, bodyNodes: [] };
+      for (const ancestor of openStack) {
+        ancestor.bodyNodes.push(block);
       }
-      const endLineNo = findMatchingEndLine2(levels, lines, currentLine);
-      if (endLineNo !== -1) {
-        const copyBtn = createSpan({ cls: "toggle-copy-btn" });
-        const icon = (0, import_obsidian2.getIcon)("copy");
-        if (icon)
-          copyBtn.appendChild(icon);
-        copyBtn.onclick = (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const contentLines = lines.slice(currentLine + 1, endLineNo);
-          void navigator.clipboard.writeText(contentLines.join("\n")).catch((err) => {
-            console.error("Failed to copy:", err);
-          });
-        };
-        child.appendChild(copyBtn);
-        child.classList.add("u-relative");
+      openStack.push(openEntry);
+      const contentTarget = block.tagName === "P" ? block : (_d = block.querySelector("p")) != null ? _d : block;
+      decorateToggleHeader(
+        block,
+        contentTarget,
+        toggleId,
+        level,
+        isHeader,
+        headerLevel,
+        () => openEntry.bodyNodes.map((n) => {
+          var _a2;
+          return (_a2 = n.textContent) != null ? _a2 : "";
+        }).join("\n"),
+        () => el
+      );
+      if (ancestorIds.length > 0) {
+        block.dataset.toggleAncestors = ancestorIds.join(",");
+      }
+      continue;
+    }
+    if (isParagraphLike && text.trim() === END_TAG2) {
+      if (openStack.length > 0) {
+        const ancestorIds = openStack.map((t) => t.id);
+        const closed = openStack.pop();
+        const safeLevel = Math.min(closed.level, 8);
+        stripEndTagText(block);
+        block.classList.add(
+          "toggle-reading-block",
+          "toggle-reading-end",
+          "toggle-bg",
+          `toggle-bg-level-${safeLevel}`,
+          "toggle-round-bot"
+        );
+        block.dataset.toggleAncestors = ancestorIds.join(",");
+      }
+      continue;
+    }
+    if (openStack.length > 0) {
+      const current = openStack[openStack.length - 1];
+      const safeLevel = Math.min(current.level, 8);
+      const ancestorIds = openStack.map((t) => t.id);
+      let targetBlock = block;
+      if (block.tagName === "HR") {
+        const hrWrap = createDiv({ cls: "toggle-reading-hr-wrap" });
+        block.replaceWith(hrWrap);
+        hrWrap.appendChild(block);
+        targetBlock = hrWrap;
+      }
+      targetBlock.classList.add(
+        "toggle-reading-block",
+        "toggle-bg",
+        `toggle-bg-level-${safeLevel}`
+      );
+      targetBlock.dataset.toggleAncestors = ancestorIds.join(",");
+      for (const ancestor of openStack) {
+        ancestor.bodyNodes.push(targetBlock);
+      }
+      if (targetBlock.tagName !== "PRE" && text.trimEnd().endsWith(END_TAG2)) {
+        stripEndTagText(targetBlock);
+        targetBlock.classList.add("toggle-round-bot");
+        openStack.pop();
       }
     }
-    if (child.textContent && child.textContent.includes(END_TAG2)) {
-      const walker = document.createTreeWalker(child, NodeFilter.SHOW_TEXT);
-      let textNode;
-      while (textNode = walker.nextNode()) {
-        if (textNode.nodeValue && textNode.nodeValue.includes(END_TAG2)) {
-          textNode.nodeValue = textNode.nodeValue.replace(/(^|\n)\s*<\|/g, "$1");
-        }
-      }
+  }
+  if (openStack.length > 0 && el.lastElementChild instanceof HTMLElement) {
+    if (el.lastElementChild.classList.contains("toggle-reading-block")) {
+      el.lastElementChild.classList.add("toggle-round-bot");
     }
-    currentLine++;
   }
 }
-function findMatchingEndLine2(levels, lines, startLine) {
-  let stack = 1;
-  for (let i = startLine + 1; i < lines.length; i++) {
-    const txt = lines[i].trimStart();
-    if (txt.startsWith(START_TAG2))
-      stack++;
-    else if (txt.startsWith(END_TAG2)) {
-      stack--;
-      if (stack === 0)
-        return i;
+function readingModeProcessor(el, ctx) {
+  const sectionInfo = ctx.getSectionInfo(el);
+  if (!sectionInfo) {
+    processWithoutSectionInfo(el);
+    return;
+  }
+  const parsed = parseDocumentToggles(sectionInfo.text);
+  const { lines, levels, rangeByStartLine, endLineLevel, ancestorBodyIds } = parsed;
+  const { lineStart, lineEnd } = sectionInfo;
+  if (lineStart < 0 || lineStart >= lines.length)
+    return;
+  const clampedEnd = Math.min(lineEnd, lines.length - 1);
+  const firstLineTrimmed = lines[lineStart].trimStart();
+  const codeMatch = firstLineTrimmed.match(CODEBLOCK_TOGGLE_REGEX);
+  if (codeMatch) {
+    const pre = el.querySelector("pre");
+    if (pre) {
+      enhanceCodeBlockToggle(pre, codeMatch[1].trim());
     }
   }
-  return -1;
+  let hasAnyToggleContext = false;
+  let hasBoundaryInsideSection = false;
+  for (let ln = lineStart; ln <= clampedEnd; ln++) {
+    if (levels[ln] > 0)
+      hasAnyToggleContext = true;
+    if (rangeByStartLine.has(ln) || endLineLevel.has(ln)) {
+      hasBoundaryInsideSection = true;
+    }
+  }
+  if (!hasAnyToggleContext)
+    return;
+  const getRoot = () => findScopeRoot(el);
+  const root = getRoot();
+  const foldedSet = getFoldState(root);
+  const singleChild = el.children.length === 1 ? el.children[0] : null;
+  if (hasBoundaryInsideSection && singleChild && singleChild.tagName === "P" && lineEnd > lineStart) {
+    const lineGroups = splitParagraphIntoLines(singleChild);
+    if (lineGroups.length > 1) {
+      const container = createDiv({ cls: "toggle-reading-split-group" });
+      for (let idx = 0; idx < lineGroups.length; idx++) {
+        const sourceLine = Math.min(lineStart + idx, clampedEnd);
+        const lineDiv = createDiv({ cls: "toggle-reading-line" });
+        const p = createEl("p");
+        for (const n of lineGroups[idx])
+          p.appendChild(n);
+        lineDiv.appendChild(p);
+        const startRange2 = rangeByStartLine.get(sourceLine);
+        const closedLevel2 = endLineLevel.get(sourceLine);
+        const lineLevel = levels[sourceLine];
+        const ancestors = ancestorBodyIds[sourceLine];
+        if (startRange2) {
+          decorateToggleHeader(
+            lineDiv,
+            p,
+            startRange2.id,
+            startRange2.level,
+            startRange2.isHeader,
+            startRange2.headerLevel,
+            () => lines.slice(startRange2.startLine + 1, startRange2.endLine).join("\n"),
+            getRoot
+          );
+        } else if (closedLevel2 !== void 0) {
+          stripEndTagText(p);
+          lineDiv.classList.add(
+            "toggle-reading-block",
+            "toggle-reading-end",
+            "toggle-bg",
+            `toggle-bg-level-${Math.min(closedLevel2, 8)}`,
+            "toggle-round-bot"
+          );
+        } else if (lineLevel > 0) {
+          lineDiv.classList.add(
+            "toggle-reading-block",
+            "toggle-bg",
+            `toggle-bg-level-${Math.min(lineLevel, 8)}`
+          );
+        }
+        applyInitialFoldState(lineDiv, ancestors, foldedSet);
+        container.appendChild(lineDiv);
+      }
+      singleChild.replaceWith(container);
+      return;
+    }
+  }
+  const startRange = rangeByStartLine.get(lineStart);
+  if (startRange && singleChild) {
+    decorateToggleHeader(
+      el,
+      singleChild,
+      startRange.id,
+      startRange.level,
+      startRange.isHeader,
+      startRange.headerLevel,
+      () => lines.slice(startRange.startLine + 1, startRange.endLine).join("\n"),
+      getRoot
+    );
+    applyInitialFoldState(el, ancestorBodyIds[lineStart], foldedSet);
+    return;
+  }
+  const closedLevel = endLineLevel.get(lineStart);
+  if (closedLevel !== void 0 && lineStart === clampedEnd) {
+    stripEndTagText(el);
+    el.classList.add(
+      "toggle-reading-block",
+      "toggle-reading-end",
+      "toggle-bg",
+      `toggle-bg-level-${Math.min(closedLevel, 8)}`,
+      "toggle-round-bot"
+    );
+    applyInitialFoldState(el, ancestorBodyIds[lineStart], foldedSet);
+    return;
+  }
+  const sectionLevel = levels[lineStart];
+  if (sectionLevel > 0) {
+    el.classList.add(
+      "toggle-reading-block",
+      "toggle-bg",
+      `toggle-bg-level-${Math.min(sectionLevel, 8)}`
+    );
+    const endLevel = endLineLevel.get(clampedEnd);
+    if (endLevel !== void 0) {
+      stripEndTagText(el);
+      el.classList.add("toggle-round-bot");
+    }
+    applyInitialFoldState(el, ancestorBodyIds[lineStart], foldedSet);
+  }
 }
 
 // main.ts
@@ -898,9 +1350,9 @@ var TogglePlugin = class extends import_obsidian3.Plugin {
   async onload() {
     await this.loadSettings();
     this.registerEditorExtension(toggleExtension);
-    this.registerMarkdownPostProcessor(async (el, ctx) => {
+    this.registerMarkdownPostProcessor((el, ctx) => {
       try {
-        await readingModeProcessor(el, ctx);
+        readingModeProcessor(el, ctx);
       } catch (error) {
         console.error("Toggle reading mode error:", error);
       }
@@ -963,8 +1415,8 @@ ${selection}
   }
 };
 var NotionToggleSettingsTab = class extends import_obsidian3.PluginSettingTab {
-  constructor(app2, plugin) {
-    super(app2, plugin);
+  constructor(app, plugin) {
+    super(app, plugin);
     this.plugin = plugin;
   }
   display() {

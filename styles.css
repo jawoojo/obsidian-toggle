@@ -440,6 +440,185 @@ span.toggle-widget.toggle-codeblock {
     transform: translateY(-50%) scale(0.92);
 }
 
+/* [PRD 4.1.1] 읽기 모드 및 외부 플러그인 미리보기(MarkdownRenderer) 연속 토글 스타일
+ * -> 읽기 모드에서는 문단(<p>), 리스트(<ul>), 구분선(<hr>)이 독립 블록으로 쪼개져 상하 마진이 틈을 만듦.
+ * -> display: flow-root와 margin-block: 0으로 내부 마진을 배경 박스 안으로 가두어 편집 모드처럼 하나의 덩어리로 연결함.
+ * -> .markdown-preview-view에 국한하지 않고 .markdown-rendered 및 일반 클래스까지 대응해 캘린더 노트·호버·임베드에서도 동일 작동.
+ */
+.markdown-preview-view .toggle-reading-block,
+.markdown-rendered .toggle-reading-block,
+.toggle-reading-block {
+    display: flow-root;
+    margin-top: 0;
+    margin-bottom: 0;
+    padding: 2px 10px;
+}
+
+/* 외부 미리보기(MarkdownRenderer)에서 <p> 자체가 직접 블록인 경우 좌우/상하 여백 정렬 */
+.markdown-rendered p.toggle-reading-block,
+p.toggle-reading-block {
+    padding: 4px 10px;
+}
+
+/* 외부 미리보기에서 <ul>/<ol> 자체가 직접 블록인 경우 기존 리스트 들여쓰기 보존 */
+.markdown-rendered ul.toggle-reading-block,
+.markdown-rendered ol.toggle-reading-block,
+ul.toggle-reading-block,
+ol.toggle-reading-block {
+    padding-top: 4px;
+    padding-bottom: 4px;
+    padding-right: 10px;
+}
+
+/* 블록 내부 기본 마진 과다 확장 방지 (flow-root로 마진 병합이 해제되므로 상하 마진을 컴팩트하게 조율) */
+.markdown-preview-view .toggle-reading-block > p,
+.markdown-rendered .toggle-reading-block > p,
+.toggle-reading-block > p {
+    margin-top: 0.3em;
+    margin-bottom: 0.3em;
+}
+
+.markdown-preview-view .toggle-reading-block > ul,
+.markdown-preview-view .toggle-reading-block > ol,
+.markdown-rendered .toggle-reading-block > ul,
+.markdown-rendered .toggle-reading-block > ol,
+.toggle-reading-block > ul,
+.toggle-reading-block > ol {
+    margin-top: 0.25em;
+    margin-bottom: 0.25em;
+}
+
+.markdown-preview-view .toggle-reading-block > hr,
+.markdown-rendered .toggle-reading-block > hr,
+.toggle-reading-block > hr {
+    margin-top: 0.75em;
+    margin-bottom: 0.75em;
+}
+
+/* 다중 줄 <p> 분할 그룹 래퍼는 자체 여백 없이 자식 줄 블록들이 밀착되도록 설정 */
+.markdown-preview-view .toggle-reading-split-group,
+.markdown-rendered .toggle-reading-split-group,
+.toggle-reading-split-group {
+    margin: 0;
+    padding: 0;
+}
+
+.toggle-reading-line > p {
+    margin-top: 0.15em;
+    margin-bottom: 0.15em;
+}
+
+/* [PRD 4.1.4] 읽기 모드 토글 헤더(첫 줄) 레이아웃 및 복사 버튼 간격 확보 */
+.markdown-preview-view .toggle-reading-header,
+.markdown-rendered .toggle-reading-header,
+.toggle-reading-header {
+    padding-top: 5px;
+    padding-bottom: 5px;
+    padding-right: 34px;
+}
+
+.markdown-preview-view .toggle-reading-header > p,
+.markdown-rendered .toggle-reading-header > p,
+.toggle-reading-header > p {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+.toggle-reading-header .toggle-widget {
+    margin-left: 0;
+}
+
+/* [PRD 4.2.1] 읽기 모드 제목 토글(|>#) 클릭 접기용 삼각형 (헤딩 폰트 크기에 맞춰 조화롭게 축소) */
+.toggle-reading-header .toggle-widget.toggle-reading-header-arrow {
+    font-size: 0.55em;
+    opacity: 0.7;
+    margin-right: 8px;
+}
+
+.toggle-reading-header .toggle-widget.toggle-reading-header-arrow:hover {
+    opacity: 1;
+}
+
+/* 1번째 줄 또는 바로 다음 본문 블록에 호버 시 복사 버튼 표시 */
+.toggle-reading-header:has(+ .toggle-reading-block:hover) .toggle-copy-btn {
+    opacity: 0.8;
+    pointer-events: auto;
+}
+
+/* [PRD 4.1.3] 닫는 태그(<|) 전용 하단 라운딩 마감 캡 */
+.markdown-preview-view .toggle-reading-end,
+.markdown-rendered .toggle-reading-end,
+.toggle-reading-end {
+    min-height: 6px;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
+.markdown-preview-view .toggle-reading-end > p,
+.markdown-rendered .toggle-reading-end > p,
+.toggle-reading-end > p {
+    margin: 0;
+    height: 0;
+    line-height: 0;
+}
+
+/* [PRD 4.2.1] 읽기 모드 토글 접힘 시 본문 숨김 (선택자 명시도로 display: flow-root 오버라이드, !important 미사용) */
+.markdown-preview-view .toggle-reading-block.toggle-reading-hidden,
+.markdown-rendered .toggle-reading-block.toggle-reading-hidden,
+.markdown-preview-view .toggle-reading-line.toggle-reading-hidden,
+.markdown-rendered .toggle-reading-line.toggle-reading-hidden,
+.toggle-reading-block.toggle-reading-hidden {
+    display: none;
+}
+
+/* [PRD 4.2.2] 읽기 모드 및 외부 미리보기 코드블록 토글(```>, ```python>) 스타일 */
+.markdown-preview-view pre.toggle-reading-codeblock,
+.markdown-rendered pre.toggle-reading-codeblock,
+pre.toggle-reading-codeblock {
+    padding-top: 6px;
+}
+
+.toggle-reading-codeblock-header {
+    display: flex;
+    align-items: center;
+    min-height: 24px;
+    margin-bottom: 4px;
+    position: relative;
+}
+
+.toggle-reading-codeblock-header .toggle-copy-btn,
+.toggle-reading-codeblock-header .toggle-lang-badge {
+    top: 50%;
+    transform: translateY(-50%);
+    right: 0;
+}
+
+/* 코드블록 토글 자체 복사 버튼을 사용하므로 옵시디언 기본 복사 버튼 숨김 (중첩 방지) */
+.markdown-preview-view pre.toggle-reading-codeblock > button.copy-code-button,
+.markdown-rendered pre.toggle-reading-codeblock > button.copy-code-button,
+pre.toggle-reading-codeblock > button.copy-code-button {
+    display: none;
+}
+
+.markdown-preview-view pre.toggle-reading-codeblock.is-folded,
+.markdown-rendered pre.toggle-reading-codeblock.is-folded,
+pre.toggle-reading-codeblock.is-folded {
+    padding-top: 4px;
+    padding-bottom: 4px;
+}
+
+.markdown-preview-view pre.toggle-reading-codeblock.is-folded .toggle-reading-codeblock-header,
+.markdown-rendered pre.toggle-reading-codeblock.is-folded .toggle-reading-codeblock-header,
+pre.toggle-reading-codeblock.is-folded .toggle-reading-codeblock-header {
+    margin-bottom: 0;
+}
+
+.markdown-preview-view pre.toggle-reading-codeblock.is-folded > code,
+.markdown-rendered pre.toggle-reading-codeblock.is-folded > code,
+pre.toggle-reading-codeblock.is-folded > code {
+    display: none;
+}
+
 /* Settings Tab Styling */
 .toggle-settings-banner {
     margin-bottom: 20px;
