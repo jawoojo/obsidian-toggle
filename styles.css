@@ -105,6 +105,72 @@
     background-color: rgba(255, 255, 255, calc(var(--toggle-opacity-step) * 8));
 }
 
+/* [PRD 3.2.4] 토글 내부 구분선(--- / <hr>) 배경 연속성 유지
+ * -> 옵시디언 Live Preview는 '---' 줄을 일반 .cm-line 대신 블록 위젯(.hr / .cm-embed-block)으로 치환하므로
+ *    Decoration.line(.toggle-bg)이 적용되지 않아 배경이 끊겨 보임.
+ * -> 인접 형제 선택자(+ / :has)로 토글 내부 구분선만 감지해 동일 중첩 레벨 배경색을 이어주고,
+ *    display: flow-root 및 margin-block: 0으로 내부 <hr> 마진 병합(Margin Collapsing)에 의한 상하 틈을 차단함.
+ * -> 토글 바깥의 구분선(닫는 줄 .toggle-round-bot 직후 / 여는 줄 .toggle-round-top 직전)은 제외하여 오작동 방지.
+ */
+.markdown-source-view.mod-cm6 .cm-content .toggle-bg:not(.toggle-round-bot) + :is(.hr, .cm-embed-block:has(> hr)),
+.markdown-source-view.mod-cm6 .cm-content :is(.hr, .cm-embed-block:has(> hr)):has(+ .toggle-bg:not(.toggle-round-top)) {
+    --toggle-opacity-step: 0.04;
+    display: flow-root;
+    border-radius: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+.markdown-source-view.mod-cm6 .cm-content .toggle-bg-level-1:not(.toggle-round-bot) + :is(.hr, .cm-embed-block:has(> hr)),
+.markdown-source-view.mod-cm6 .cm-content :is(.hr, .cm-embed-block:has(> hr)):has(+ .toggle-bg-level-1:not(.toggle-round-top)) {
+    --toggle-hr-level: 1;
+}
+
+.markdown-source-view.mod-cm6 .cm-content .toggle-bg-level-2:not(.toggle-round-bot) + :is(.hr, .cm-embed-block:has(> hr)),
+.markdown-source-view.mod-cm6 .cm-content :is(.hr, .cm-embed-block:has(> hr)):has(+ .toggle-bg-level-2:not(.toggle-round-top)) {
+    --toggle-hr-level: 2;
+}
+
+.markdown-source-view.mod-cm6 .cm-content .toggle-bg-level-3:not(.toggle-round-bot) + :is(.hr, .cm-embed-block:has(> hr)),
+.markdown-source-view.mod-cm6 .cm-content :is(.hr, .cm-embed-block:has(> hr)):has(+ .toggle-bg-level-3:not(.toggle-round-top)) {
+    --toggle-hr-level: 3;
+}
+
+.markdown-source-view.mod-cm6 .cm-content .toggle-bg-level-4:not(.toggle-round-bot) + :is(.hr, .cm-embed-block:has(> hr)),
+.markdown-source-view.mod-cm6 .cm-content :is(.hr, .cm-embed-block:has(> hr)):has(+ .toggle-bg-level-4:not(.toggle-round-top)) {
+    --toggle-hr-level: 4;
+}
+
+.markdown-source-view.mod-cm6 .cm-content .toggle-bg-level-5:not(.toggle-round-bot) + :is(.hr, .cm-embed-block:has(> hr)),
+.markdown-source-view.mod-cm6 .cm-content :is(.hr, .cm-embed-block:has(> hr)):has(+ .toggle-bg-level-5:not(.toggle-round-top)) {
+    --toggle-hr-level: 5;
+}
+
+.markdown-source-view.mod-cm6 .cm-content .toggle-bg-level-6:not(.toggle-round-bot) + :is(.hr, .cm-embed-block:has(> hr)),
+.markdown-source-view.mod-cm6 .cm-content :is(.hr, .cm-embed-block:has(> hr)):has(+ .toggle-bg-level-6:not(.toggle-round-top)) {
+    --toggle-hr-level: 6;
+}
+
+.markdown-source-view.mod-cm6 .cm-content .toggle-bg-level-7:not(.toggle-round-bot) + :is(.hr, .cm-embed-block:has(> hr)),
+.markdown-source-view.mod-cm6 .cm-content :is(.hr, .cm-embed-block:has(> hr)):has(+ .toggle-bg-level-7:not(.toggle-round-top)) {
+    --toggle-hr-level: 7;
+}
+
+.markdown-source-view.mod-cm6 .cm-content .toggle-bg-level-8:not(.toggle-round-bot) + :is(.hr, .cm-embed-block:has(> hr)),
+.markdown-source-view.mod-cm6 .cm-content :is(.hr, .cm-embed-block:has(> hr)):has(+ .toggle-bg-level-8:not(.toggle-round-top)) {
+    --toggle-hr-level: 8;
+}
+
+.theme-light .markdown-source-view.mod-cm6 .cm-content .toggle-bg:not(.toggle-round-bot) + :is(.hr, .cm-embed-block:has(> hr)),
+.theme-light .markdown-source-view.mod-cm6 .cm-content :is(.hr, .cm-embed-block:has(> hr)):has(+ .toggle-bg:not(.toggle-round-top)) {
+    background-color: rgba(0, 0, 0, calc(var(--toggle-opacity-step, 0.04) * var(--toggle-hr-level, 1)));
+}
+
+.theme-dark .markdown-source-view.mod-cm6 .cm-content .toggle-bg:not(.toggle-round-bot) + :is(.hr, .cm-embed-block:has(> hr)),
+.theme-dark .markdown-source-view.mod-cm6 .cm-content :is(.hr, .cm-embed-block:has(> hr)):has(+ .toggle-bg:not(.toggle-round-top)) {
+    background-color: rgba(255, 255, 255, calc(var(--toggle-opacity-step, 0.04) * var(--toggle-hr-level, 1)));
+}
+
 /* [PRD 3.2.2] Notion-like Triangle Style */
 .toggle-widget {
     display: inline-block;
