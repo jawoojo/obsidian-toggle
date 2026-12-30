@@ -37,21 +37,25 @@ var import_obsidian = require("obsidian");
 var START_TAG = "|>";
 var END_TAG = "<|";
 var _ToggleWidget = class extends import_view.WidgetType {
-  constructor(isFolded, foldStart, foldEnd, invisible = false, isCodeBlock = false) {
+  constructor(isFolded, foldStart, foldEnd, invisible = false, isCodeBlock = false, isFocused = false) {
     super();
     this.isFolded = isFolded;
     this.foldStart = foldStart;
     this.foldEnd = foldEnd;
     this.invisible = invisible;
     this.isCodeBlock = isCodeBlock;
+    this.isFocused = isFocused;
   }
   eq(other) {
-    return this.isFolded === other.isFolded && this.foldStart === other.foldStart && this.foldEnd === other.foldEnd && this.invisible === other.invisible && this.isCodeBlock === other.isCodeBlock;
+    return this.isFolded === other.isFolded && this.foldStart === other.foldStart && this.foldEnd === other.foldEnd && this.invisible === other.invisible && this.isCodeBlock === other.isCodeBlock && this.isFocused === other.isFocused;
   }
   toDOM(view) {
     const span = createSpan({ cls: "toggle-widget" });
     if (this.isCodeBlock) {
       span.classList.add("toggle-codeblock");
+    }
+    if (this.isFocused) {
+      span.classList.add("is-focused");
     }
     if (this.invisible) {
       span.classList.add("u-hidden");
@@ -87,6 +91,11 @@ var _ToggleWidget = class extends import_view.WidgetType {
     } else {
       dom.classList.remove("toggle-codeblock");
     }
+    if (this.isFocused) {
+      dom.classList.add("is-focused");
+    } else {
+      dom.classList.remove("is-focused");
+    }
     if (this.isFolded) {
       if (_ToggleWidget.animatingFoldStart !== this.foldStart) {
         dom.classList.add("is-folded");
@@ -107,52 +116,57 @@ var _ToggleWidget = class extends import_view.WidgetType {
     this.setupClickHandler(dom, view);
     return true;
   }
+  // [PRD 3.1.4] 마우스 클릭 및 스페이스바 단축키가 공유하는 단일 접기/펼치기 실행기
+  // -> 클릭과 스페이스바 양쪽 모두에서 동일한 회전 애니메이션 및 HyperMD 재파싱 보장
+  static toggleFold(view, foldStart, foldEnd) {
+    const ranges = (0, import_language.foldedRanges)(view.state);
+    let isCurrentlyFolded = false;
+    ranges.between(foldStart, foldEnd, (from, to) => {
+      if (from === foldStart && to === foldEnd) {
+        isCurrentlyFolded = true;
+      }
+    });
+    if (isCurrentlyFolded) {
+      _ToggleWidget.animatingUnfoldStart = foldStart;
+      view.dispatch({
+        effects: import_language.unfoldEffect.of({ from: foldStart, to: foldEnd })
+      });
+      window.setTimeout(() => {
+        _ToggleWidget.animatingUnfoldStart = -1;
+      }, 50);
+      window.setTimeout(() => {
+        const pos = foldEnd;
+        if (pos <= view.state.doc.length) {
+          view.dispatch({
+            changes: { from: pos, insert: " " },
+            annotations: import_state.Transaction.addToHistory.of(false)
+          });
+          window.setTimeout(() => {
+            if (pos + 1 <= view.state.doc.length) {
+              view.dispatch({
+                changes: { from: pos, to: pos + 1, insert: "" },
+                annotations: import_state.Transaction.addToHistory.of(false)
+              });
+            }
+          }, 5);
+        }
+      }, 200);
+    } else {
+      _ToggleWidget.animatingFoldStart = foldStart;
+      view.dispatch({
+        effects: import_language.foldEffect.of({ from: foldStart, to: foldEnd })
+      });
+      window.setTimeout(() => {
+        _ToggleWidget.animatingFoldStart = -1;
+      }, 50);
+    }
+  }
   // [PRD 3.1.1] 클릭 순간의 실제 에디터 접힘 상태(foldedRanges)를 실시간 확인하여 정확한 fold/unfold 수행
   setupClickHandler(span, view) {
     span.onclick = (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const ranges = (0, import_language.foldedRanges)(view.state);
-      let isCurrentlyFolded = false;
-      ranges.between(this.foldStart, this.foldEnd, (from, to) => {
-        if (from === this.foldStart && to === this.foldEnd) {
-          isCurrentlyFolded = true;
-        }
-      });
-      if (isCurrentlyFolded) {
-        _ToggleWidget.animatingUnfoldStart = this.foldStart;
-        view.dispatch({
-          effects: import_language.unfoldEffect.of({ from: this.foldStart, to: this.foldEnd })
-        });
-        window.setTimeout(() => {
-          _ToggleWidget.animatingUnfoldStart = -1;
-        }, 50);
-        window.setTimeout(() => {
-          const pos = this.foldEnd;
-          if (pos <= view.state.doc.length) {
-            view.dispatch({
-              changes: { from: pos, insert: " " },
-              annotations: import_state.Transaction.addToHistory.of(false)
-            });
-            window.setTimeout(() => {
-              if (pos + 1 <= view.state.doc.length) {
-                view.dispatch({
-                  changes: { from: pos, to: pos + 1, insert: "" },
-                  annotations: import_state.Transaction.addToHistory.of(false)
-                });
-              }
-            }, 5);
-          }
-        }, 200);
-      } else {
-        _ToggleWidget.animatingFoldStart = this.foldStart;
-        view.dispatch({
-          effects: import_language.foldEffect.of({ from: this.foldStart, to: this.foldEnd })
-        });
-        window.setTimeout(() => {
-          _ToggleWidget.animatingFoldStart = -1;
-        }, 50);
-      }
+      _ToggleWidget.toggleFold(view, this.foldStart, this.foldEnd);
     };
   }
   ignoreEvent() {
@@ -376,7 +390,8 @@ var togglePlugin = import_view.ViewPlugin.fromClass(
             const text = line.text;
             if (text.startsWith(START_TAG))
               return true;
-            if ((text.startsWith("```") || text.startsWith("~~~")) && /^(```|~~~).*>\s*$/.test(text.trimStart()))
+            const trimmed = text.trimStart();
+            if ((trimmed.startsWith("```") || trimmed.startsWith("~~~")) && /^(?:```|~~~).*>\s*$/.test(trimmed))
               return true;
             if (text.startsWith(END_TAG))
               return true;
@@ -555,11 +570,15 @@ var togglePlugin = import_view.ViewPlugin.fromClass(
                 });
               }
               let isSelected = false;
+              let isFocused = false;
               for (const r of selection.ranges) {
                 if (r.empty) {
                   if (r.head > rangeFrom && r.head < rangeTo) {
                     isSelected = true;
                     break;
+                  }
+                  if (r.head === rangeFrom || r.head === rangeTo) {
+                    isFocused = true;
                   }
                 } else {
                   if (r.from < rangeTo && r.to > rangeFrom) {
@@ -573,7 +592,7 @@ var togglePlugin = import_view.ViewPlugin.fromClass(
                   from: rangeFrom,
                   to: rangeTo,
                   deco: import_view.Decoration.replace({
-                    widget: new ToggleWidget(isFolded, foldStart, foldEnd, false, true),
+                    widget: new ToggleWidget(isFolded, foldStart, foldEnd, false, true, isFocused),
                     // isCodeBlock = true
                     inclusive: true
                     // [PRD 3.1.1] 옵시디언 Live Preview 기본 펜스/복사버튼 치환보다 넓은 경계(startSide=-2, endSide=2)를 유지해 삼각형 소실 및 복사버튼 중첩 방지
@@ -592,11 +611,15 @@ var togglePlugin = import_view.ViewPlugin.fromClass(
           const rangeFrom = line.from;
           const rangeTo = rangeFrom + START_TAG.length;
           let isSelected = false;
+          let isFocused = false;
           for (const r of selection.ranges) {
             if (r.empty) {
               if (r.head === rangeFrom + 1) {
                 isSelected = true;
                 break;
+              }
+              if (r.head === rangeFrom) {
+                isFocused = true;
               }
             } else {
               if (r.from < rangeTo && r.to > rangeFrom) {
@@ -621,7 +644,7 @@ var togglePlugin = import_view.ViewPlugin.fromClass(
                 from: rangeFrom,
                 to: rangeTo,
                 deco: import_view.Decoration.replace({
-                  widget: new ToggleWidget(isFolded, foldStart, foldEnd, isHeader, false),
+                  widget: new ToggleWidget(isFolded, foldStart, foldEnd, isHeader, false, isFocused && !isHeader),
                   // isHeader를 invisible 플래그로 전달, isCodeBlock = false
                   inclusive: true
                 })
@@ -729,10 +752,158 @@ var instantToggleKeymap = import_state.Prec.highest(import_view.keymap.of([{
     return true;
   }
 }]));
+function isInsideOuterCodeBlock(doc, lineNo) {
+  let insideCode = false;
+  for (let k = 1; k < lineNo; k++) {
+    const prevTrimmed = doc.line(k).text.trimStart();
+    if (prevTrimmed.startsWith("```") || prevTrimmed.startsWith("~~~")) {
+      insideCode = !insideCode;
+    }
+  }
+  return insideCode;
+}
+function getToggleFocusPos(doc, line) {
+  const text = line.text;
+  const trimmed = text.trimStart();
+  if ((trimmed.startsWith("```") || trimmed.startsWith("~~~")) && /^(?:```|~~~).*>\s*$/.test(trimmed)) {
+    if (isInsideOuterCodeBlock(doc, line.number))
+      return -1;
+    const endToken = trimmed.startsWith("```") ? "```" : "~~~";
+    for (let k = line.number + 1; k <= doc.lines; k++) {
+      if (doc.line(k).text.trimStart().startsWith(endToken)) {
+        return line.from + (text.length - trimmed.length);
+      }
+    }
+    return -1;
+  }
+  if (text.startsWith(START_TAG)) {
+    const contentAfter = text.slice(START_TAG.length);
+    if (/^\s*(#{1,6})(?:\s|$)/.test(contentAfter))
+      return -1;
+    if (isInsideOuterCodeBlock(doc, line.number))
+      return -1;
+    if (findMatchingEndLine(doc, line.number) !== -1) {
+      return line.from;
+    }
+  }
+  return -1;
+}
+var spaceToggleKeymap = import_state.Prec.highest(import_view.keymap.of([
+  {
+    key: "Space",
+    run: (view) => {
+      if (view.composing)
+        return false;
+      const state = view.state;
+      const ranges = state.selection.ranges;
+      if (ranges.length !== 1)
+        return false;
+      const range = ranges[0];
+      if (!range.empty)
+        return false;
+      const pos = range.head;
+      const doc = state.doc;
+      const line = doc.lineAt(pos);
+      const text = line.text;
+      const trimmed = text.trimStart();
+      if ((trimmed.startsWith("```") || trimmed.startsWith("~~~")) && /^(?:```|~~~).*>\s*$/.test(trimmed)) {
+        const rangeFrom = getToggleFocusPos(doc, line);
+        if (rangeFrom === -1)
+          return false;
+        const rangeTo = rangeFrom + trimmed.length;
+        if (pos === rangeFrom || pos === rangeTo) {
+          const endToken = trimmed.startsWith("```") ? "```" : "~~~";
+          for (let k = line.number + 1; k <= doc.lines; k++) {
+            if (doc.line(k).text.trimStart().startsWith(endToken)) {
+              ToggleWidget.toggleFold(view, line.to, doc.line(k).to);
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      if (pos === line.from && getToggleFocusPos(doc, line) === line.from) {
+        const endLineNo = findMatchingEndLine(doc, line.number);
+        if (endLineNo !== -1) {
+          ToggleWidget.toggleFold(view, line.to, doc.line(endLineNo).to);
+          return true;
+        }
+      }
+      return false;
+    }
+  },
+  {
+    key: "ArrowDown",
+    run: (view) => {
+      if (view.composing)
+        return false;
+      const state = view.state;
+      const ranges = state.selection.ranges;
+      if (ranges.length !== 1)
+        return false;
+      const range = ranges[0];
+      if (!range.empty)
+        return false;
+      const doc = state.doc;
+      const curBlock = view.lineBlockAt(range.head);
+      if (curBlock.to >= doc.length)
+        return false;
+      const defaultTarget = view.moveVertically(range, true);
+      if (defaultTarget.head <= curBlock.to)
+        return false;
+      const nextBlock = view.lineBlockAt(curBlock.to + 1);
+      const nextLine = doc.lineAt(nextBlock.from);
+      const focusPos = getToggleFocusPos(doc, nextLine);
+      if (focusPos !== -1 && defaultTarget.head > nextLine.to) {
+        view.dispatch({
+          selection: { anchor: focusPos },
+          scrollIntoView: true,
+          userEvent: "select"
+        });
+        return true;
+      }
+      return false;
+    }
+  },
+  {
+    key: "ArrowUp",
+    run: (view) => {
+      if (view.composing)
+        return false;
+      const state = view.state;
+      const ranges = state.selection.ranges;
+      if (ranges.length !== 1)
+        return false;
+      const range = ranges[0];
+      if (!range.empty)
+        return false;
+      const doc = state.doc;
+      const curBlock = view.lineBlockAt(range.head);
+      if (curBlock.from <= 0)
+        return false;
+      const defaultTarget = view.moveVertically(range, false);
+      if (defaultTarget.head >= curBlock.from)
+        return false;
+      const prevBlock = view.lineBlockAt(curBlock.from - 1);
+      const prevLine = doc.lineAt(prevBlock.from);
+      const focusPos = getToggleFocusPos(doc, prevLine);
+      if (focusPos !== -1 && (defaultTarget.head < prevLine.from || defaultTarget.head > prevLine.to)) {
+        view.dispatch({
+          selection: { anchor: focusPos },
+          scrollIntoView: true,
+          userEvent: "select"
+        });
+        return true;
+      }
+      return false;
+    }
+  }
+]));
 var toggleExtension = [
   notionFoldService,
   togglePlugin,
-  instantToggleKeymap
+  instantToggleKeymap,
+  spaceToggleKeymap
 ];
 
 // reading_mode_processor.ts

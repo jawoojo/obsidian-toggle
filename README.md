@@ -5,17 +5,28 @@ The `|>` syntax is automatically rendered as a **clickable triangle icon (▶)**
 
 ---
 
-## 🚀 What's New in v1.1.3 (vs v1.0.5)
+## Why Toggle?
 
-Here are the 7 major upgrades and enhancements introduced since early versions (v1.0.5):
+If you've ever missed **Notion's effortless toggles** in Obsidian, you've probably felt the friction of the usual workarounds:
 
-1. **Smooth 90° Triangle Rotation Animation**: Clicking the triangle (`▶`) smoothly rotates 90° with a refined Notion/Apple-style animation curve (`cubic-bezier`), completely replacing the old abrupt character replacement.
-2. **Smart Hover Copy Button (1st & 2nd Line)**: For standard and header toggles, the copy button remains cleanly hidden by default and gracefully fades in when hovering over either the 1st (title) or 2nd line—functioning reliably even while actively editing.
-3. **Compact Centering on Fold**: When collapsed, the copy button automatically shrinks into a compact 20px button and aligns to the exact vertical center (`top: 50%`), eliminating awkward overflow outside the single-line capsule.
-4. **Native Code Block Synchronization**: Code block toggles (` ```> `) now feature the exact same square hover box effect as Obsidian's native code blocks, and automatically hide while editing code inside.
-5. **Full 4-Corner Capsule Rounding**: Collapsing any toggle (standard, header, or code block) smoothly rounds both the top and bottom corners, presenting a unified, beautiful capsule/card appearance.
-6. **Accidental Click Protection (Anti-Ghosting)**: Clicking right beside the triangle icon or opening code fence tag no longer abruptly flashes raw markdown syntax (`|>`, ` ```> `) unless explicitly cursor-focused inside.
-7. **Clean UI & Duplicate Marker Elimination**: Duplicate native Obsidian fold arrows (`>`) and ellipsis indicators (`...`) are stripped away, keeping only the clean, interactive toggle triangle.
+- **Callouts (`> [!note]-`)** force you to prefix *every single line* with `>` — making copy-pasting, editing, and nesting painful.
+- **HTML (`<details>`)** is verbose, clutters your Markdown, and breaks smooth Live Preview editing.
+- **Headings (`#`)** hijack your document outline and can't stop folding where you want.
+
+**Toggle** fixes all of that with just two characters: type `|>` and it instantly expands into a clean, native-feeling collapsible block — **no `>` prefixes, no HTML clutter, no outline pollution.**
+
+| Feature | Callouts (`> [!note]-`) | HTML `<details>` | **Toggle (`\|>`)** |
+| :--- | :---: | :---: | :---: |
+| Write & paste normal Markdown inside (no `>` prefix) | ❌ | ⚠️ | ✅ |
+| Drag-select & copy clean text without `>` clutter | ❌ | ⚠️ | ✅ |
+| Effortless deep nesting (up to 8 shaded levels) | ⚠️ Painful | ❌ | ✅ |
+| Collapsible code blocks (` ```python> `) | ❌ | ❌ | ✅ |
+| Keyboard-friendly (`Space` to fold/unfold) | ❌ | ❌ | ✅ |
+| Live Preview, Reading Mode & Hover/Embed Previews | ✅ | ⚠️ | ✅ |
+
+**Future-proof & non-destructive:** Worried about lock-in? Even if this plugin is ever disabled or you open your notes in another Markdown editor, your content is never modified or broken — it remains 100% clean, readable Markdown simply wrapped between `|>` and `<|`.
+
+> **Author's Note:** I originally built this plugin for my own vault and have been using it every single day for over a year. Because it never alters the text inside—allowing you to drag, copy, and paste freely without `>` prefixes getting in the way—it turned out to be genuinely indispensable. I truly recommend giving it a try!
 
 ---
 

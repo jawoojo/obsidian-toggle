@@ -202,7 +202,9 @@ span.toggle-widget.toggle-codeblock {
     margin-left: 0px;
 }
 
-.toggle-widget:hover {
+/* [PRD 3.1.4] 호버 또는 커서가 세모 포커스 존에 진입했을 때 동일한 강조색 적용 (스페이스바 토글 대기 신호) */
+.toggle-widget:hover,
+.toggle-widget.is-focused {
     color: var(--text-accent);
 }
 

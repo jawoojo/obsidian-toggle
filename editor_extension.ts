@@ -12,6 +12,7 @@ import {
     Extension,
     EditorState,
     Text,
+    Line,
     StateEffect,
     Prec,
     Transaction
@@ -36,7 +37,8 @@ class ToggleWidget extends WidgetType {
         readonly foldStart: number,
         readonly foldEnd: number,
         readonly invisible: boolean = false, // [New] 삼각형 숨김 옵션 (Header Toggle 등)
-        readonly isCodeBlock: boolean = false // [New] 코드 블록 전용 확인
+        readonly isCodeBlock: boolean = false, // [New] 코드 블록 전용 확인
+        readonly isFocused: boolean = false // [PRD 3.1.4] 커서가 세모 포커스 존에 위치해 스페이스바 토글 대기 중인지 여부
     ) {
         super();
     }
@@ -46,13 +48,17 @@ class ToggleWidget extends WidgetType {
             this.foldStart === other.foldStart &&
             this.foldEnd === other.foldEnd &&
             this.invisible === other.invisible &&
-            this.isCodeBlock === other.isCodeBlock;
+            this.isCodeBlock === other.isCodeBlock &&
+            this.isFocused === other.isFocused;
     }
 
     toDOM(view: EditorView): HTMLElement {
         const span = createSpan({ cls: "toggle-widget" });
         if (this.isCodeBlock) {
             span.classList.add("toggle-codeblock");
+        }
+        if (this.isFocused) {
+            span.classList.add("is-focused");
         }
 
         if (this.invisible) {
@@ -106,6 +112,12 @@ class ToggleWidget extends WidgetType {
             dom.classList.remove("toggle-codeblock");
         }
 
+        if (this.isFocused) {
+            dom.classList.add("is-focused");
+        } else {
+            dom.classList.remove("is-focused");
+        }
+
         if (this.isFolded) {
             // [PRD 3.1.1] 방금 toDOM에서 90deg -> 0deg 회전 애니메이션을 예약한 직후,
             // 옵시디언의 연쇄 트랜잭션(내부 본문/커서 숨김 및 Live Preview 갱신)으로 updateDOM이 즉시 호출되면
@@ -133,60 +145,64 @@ class ToggleWidget extends WidgetType {
         return true;
     }
 
+    // [PRD 3.1.4] 마우스 클릭 및 스페이스바 단축키가 공유하는 단일 접기/펼치기 실행기
+    // -> 클릭과 스페이스바 양쪽 모두에서 동일한 회전 애니메이션 및 HyperMD 재파싱 보장
+    static toggleFold(view: EditorView, foldStart: number, foldEnd: number): void {
+        const ranges = foldedRanges(view.state);
+        let isCurrentlyFolded = false;
+        ranges.between(foldStart, foldEnd, (from, to) => {
+            if (from === foldStart && to === foldEnd) {
+                isCurrentlyFolded = true;
+            }
+        });
+
+        if (isCurrentlyFolded) {
+            ToggleWidget.animatingUnfoldStart = foldStart;
+            view.dispatch({
+                effects: unfoldEffect.of({ from: foldStart, to: foldEnd })
+            });
+            window.setTimeout(() => {
+                ToggleWidget.animatingUnfoldStart = -1;
+            }, 50);
+
+            // [PRD 3.1.1] 펼침 시 첫 줄 전체 치환 토글(|> 단독, ```> 코드블록)의 회전 애니메이션(0deg -> 90deg)을
+            // 도중에 끊어버리지 않도록 CSS 회전 트랜지션(200ms) 완료 직후에 HyperMD 재파싱 더미 수정을 실행
+            // [Fix] 더미 수정: 공백 삽입 후 즉시 삭제하여 HyperMD 재파싱 유도 (Syntax Highlighting 깨짐 방지)
+            window.setTimeout(() => {
+                const pos = foldEnd;
+                if (pos <= view.state.doc.length) {
+                    view.dispatch({
+                        changes: { from: pos, insert: " " },
+                        annotations: Transaction.addToHistory.of(false)
+                    });
+
+                    window.setTimeout(() => {
+                        if (pos + 1 <= view.state.doc.length) {
+                            view.dispatch({
+                                changes: { from: pos, to: pos + 1, insert: "" },
+                                annotations: Transaction.addToHistory.of(false)
+                            });
+                        }
+                    }, 5);
+                }
+            }, 200);
+        } else {
+            ToggleWidget.animatingFoldStart = foldStart;
+            view.dispatch({
+                effects: foldEffect.of({ from: foldStart, to: foldEnd })
+            });
+            window.setTimeout(() => {
+                ToggleWidget.animatingFoldStart = -1;
+            }, 50);
+        }
+    }
+
     // [PRD 3.1.1] 클릭 순간의 실제 에디터 접힘 상태(foldedRanges)를 실시간 확인하여 정확한 fold/unfold 수행
     private setupClickHandler(span: HTMLElement, view: EditorView): void {
         span.onclick = (e) => {
             e.preventDefault();
             e.stopPropagation();
-
-            // 에디터의 실제 접힘 상태를 실시간 확인
-            const ranges = foldedRanges(view.state);
-            let isCurrentlyFolded = false;
-            ranges.between(this.foldStart, this.foldEnd, (from, to) => {
-                if (from === this.foldStart && to === this.foldEnd) {
-                    isCurrentlyFolded = true;
-                }
-            });
-
-            if (isCurrentlyFolded) {
-                ToggleWidget.animatingUnfoldStart = this.foldStart;
-                view.dispatch({
-                    effects: unfoldEffect.of({ from: this.foldStart, to: this.foldEnd })
-                });
-                window.setTimeout(() => {
-                    ToggleWidget.animatingUnfoldStart = -1;
-                }, 50);
-
-                // [PRD 3.1.1] 펼침 시 첫 줄 전체 치환 토글(|> 단독, ```> 코드블록)의 회전 애니메이션(0deg -> 90deg)을
-                // 도중에 끊어버리지 않도록 CSS 회전 트랜지션(200ms) 완료 직후에 HyperMD 재파싱 더미 수정을 실행
-                // [Fix] 더미 수정: 공백 삽입 후 즉시 삭제하여 HyperMD 재파싱 유도 (Syntax Highlighting 깨짐 방지)
-                window.setTimeout(() => {
-                    const pos = this.foldEnd;
-                    if (pos <= view.state.doc.length) {
-                        view.dispatch({
-                            changes: { from: pos, insert: " " },
-                            annotations: Transaction.addToHistory.of(false)
-                        });
-
-                        window.setTimeout(() => {
-                            if (pos + 1 <= view.state.doc.length) {
-                                view.dispatch({
-                                    changes: { from: pos, to: pos + 1, insert: "" },
-                                    annotations: Transaction.addToHistory.of(false)
-                                });
-                            }
-                        }, 5);
-                    }
-                }, 200);
-            } else {
-                ToggleWidget.animatingFoldStart = this.foldStart;
-                view.dispatch({
-                    effects: foldEffect.of({ from: this.foldStart, to: this.foldEnd })
-                });
-                window.setTimeout(() => {
-                    ToggleWidget.animatingFoldStart = -1;
-                }, 50);
-            }
+            ToggleWidget.toggleFold(view, this.foldStart, this.foldEnd);
         };
     }
 
@@ -491,8 +507,9 @@ const togglePlugin = ViewPlugin.fromClass(
                         const text = line.text;
                         // START_TAG를 터치하면 원본 텍스트를 보여주기 위해 리렌더링 필요
                         if (text.startsWith(START_TAG)) return true;
-                        // 코드 블록 토글 확인 (견고성)
-                        if ((text.startsWith("```") || text.startsWith("~~~")) && /^(```|~~~).*>\s*$/.test(text.trimStart())) return true;
+                        // 코드 블록 토글 확인 (들여쓰기된 코드블록 토글의 포커스 강조 갱신 포함)
+                        const trimmed = text.trimStart();
+                        if ((trimmed.startsWith("```") || trimmed.startsWith("~~~")) && /^(?:```|~~~).*>\s*$/.test(trimmed)) return true;
                         // 종료 태그도 JS 교체를 사용하므로 모니터링 필요
                         if (text.startsWith(END_TAG)) return true;
                         // 토글 내부 편집/작성 감지 -> 복사 버튼 실시간 표시/숨김 반응
@@ -748,12 +765,17 @@ const togglePlugin = ViewPlugin.fromClass(
                             // -> 커서가 첫 번째 백틱과 '>' 사이(내부)에 포커스되거나, 드래그 선택 영역이 태그 내부와 겹칠 때만 원본 텍스트 노출
                             // -> 세모 바로 왼쪽(rangeFrom)이나 바로 오른쪽(rangeTo) 클릭/포커스 시에는 세모 모양 유지
                             let isSelected = false;
+                            let isFocused = false;
                             for (const r of selection.ranges) {
                                 if (r.empty) {
                                     // 커서(캐럿)인 경우: 첫 번째 백틱(`)과 마지막(>)의 사이 내부를 포커스할 때만 모양 변환
                                     if (r.head > rangeFrom && r.head < rangeTo) {
                                         isSelected = true;
                                         break;
+                                    }
+                                    // [PRD 3.1.4] 코드블록 토글은 오른쪽에 제목 입력이 없으므로 세모 양쪽 경계(rangeFrom / rangeTo)에서 포커스 강조
+                                    if (r.head === rangeFrom || r.head === rangeTo) {
+                                        isFocused = true;
                                     }
                                 } else {
                                     // 드래그 선택인 경우: 태그 내부 영역과 겹칠 때 노출
@@ -769,7 +791,7 @@ const togglePlugin = ViewPlugin.fromClass(
                                     from: rangeFrom,
                                     to: rangeTo,
                                     deco: Decoration.replace({
-                                        widget: new ToggleWidget(isFolded, foldStart, foldEnd, false, true), // isCodeBlock = true
+                                        widget: new ToggleWidget(isFolded, foldStart, foldEnd, false, true, isFocused), // isCodeBlock = true
                                         inclusive: true // [PRD 3.1.1] 옵시디언 Live Preview 기본 펜스/복사버튼 치환보다 넓은 경계(startSide=-2, endSide=2)를 유지해 삼각형 소실 및 복사버튼 중첩 방지
                                     })
                                 });
@@ -795,12 +817,17 @@ const togglePlugin = ViewPlugin.fromClass(
                     // -> 커서가 정확히 '|'와 '>' 사이(중간)에 있거나, 드래그 선택 영역이 태그 내부와 겹칠 때만 원본 |> 노출
                     // -> 세모 바로 왼쪽(line.from)이나 바로 오른쪽(line.from + 2) 클릭 시에는 세모 모양 유지
                     let isSelected = false;
+                    let isFocused = false;
                     for (const r of selection.ranges) {
                         if (r.empty) {
                             // 커서(캐럿)인 경우: 정확히 '|'와 '>' 사이(rangeFrom + 1)에 있을 때만 모양 변환
                             if (r.head === rangeFrom + 1) {
                                 isSelected = true;
                                 break;
+                            }
+                            // [PRD 3.1.4] 세모 바로 왼쪽(rangeFrom, 줄 맨 앞)에 커서가 있을 때만 포커스 강조 (오른쪽은 제목 입력 충돌 방지를 위해 제외)
+                            if (r.head === rangeFrom) {
+                                isFocused = true;
                             }
                         } else {
                             // 드래그 선택인 경우: 태그 내부 영역과 겹칠 때 노출
@@ -832,7 +859,7 @@ const togglePlugin = ViewPlugin.fromClass(
                                 from: rangeFrom,
                                 to: rangeTo,
                                 deco: Decoration.replace({
-                                    widget: new ToggleWidget(isFolded, foldStart, foldEnd, isHeader, false), // isHeader를 invisible 플래그로 전달, isCodeBlock = false
+                                    widget: new ToggleWidget(isFolded, foldStart, foldEnd, isHeader, false, isFocused && !isHeader), // isHeader를 invisible 플래그로 전달, isCodeBlock = false
                                     inclusive: true
                                 })
                             });
@@ -968,8 +995,184 @@ const instantToggleKeymap = Prec.highest(keymap.of([{
     }
 }]));
 
+// [PRD 3.1.4] 특정 줄 이전까지의 펜스 토글 상태로 상위 코드블록 내부 여부를 판별
+function isInsideOuterCodeBlock(doc: Text, lineNo: number): boolean {
+    let insideCode = false;
+    for (let k = 1; k < lineNo; k++) {
+        const prevTrimmed = doc.line(k).text.trimStart();
+        if (prevTrimmed.startsWith("```") || prevTrimmed.startsWith("~~~")) {
+            insideCode = !insideCode;
+        }
+    }
+    return insideCode;
+}
+
+// [PRD 3.1.4] 특정 줄이 키보드 포커스 대상 토글(일반 토글/코드블록 토글)인지 판별하고 세모 왼쪽 위치(rangeFrom) 반환
+// -> 헤더 토글(|>#)이나 상위 코드블록 내부에 예시로 적힌 리터럴 |> / ```> 는 제외
+function getToggleFocusPos(doc: Text, line: Line): number {
+    const text = line.text;
+    const trimmed = text.trimStart();
+
+    // Case 1: 코드블록 토글 (```> / ```python> / ~~~>)
+    if ((trimmed.startsWith("```") || trimmed.startsWith("~~~")) && /^(?:```|~~~).*>\s*$/.test(trimmed)) {
+        if (isInsideOuterCodeBlock(doc, line.number)) return -1;
+
+        const endToken = trimmed.startsWith("```") ? "```" : "~~~";
+        for (let k = line.number + 1; k <= doc.lines; k++) {
+            if (doc.line(k).text.trimStart().startsWith(endToken)) {
+                return line.from + (text.length - trimmed.length);
+            }
+        }
+        return -1;
+    }
+
+    // Case 2: 일반 토글 (|>, 헤더 제외)
+    if (text.startsWith(START_TAG)) {
+        const contentAfter = text.slice(START_TAG.length);
+        if (/^\s*(#{1,6})(?:\s|$)/.test(contentAfter)) return -1;
+
+        if (isInsideOuterCodeBlock(doc, line.number)) return -1;
+
+        if (findMatchingEndLine(doc, line.number) !== -1) {
+            return line.from;
+        }
+    }
+
+    return -1;
+}
+
+// [PRD 3.1.4] 토글 키보드 인터랙션 키맵 (스페이스바 접기/펼치기 + 접힌 토글 방향키 건너뜀 보정)
+// -> Space: 일반 토글은 세모 바로 왼쪽(line.from), 코드블록 토글은 세모 양쪽 경계(rangeFrom/rangeTo)에서만 가로챔
+// -> ArrowDown/ArrowUp: Chromium caretRangeFromPoint가 편집 불가 세모 위젯+숨김 foldPlaceholder 줄을 건너뛰는
+//    현상을 감지해 해당 토글의 세모 왼쪽(rangeFrom)에 정확히 안착시킴 (일반 줄 이동에는 일절 개입하지 않음)
+const spaceToggleKeymap = Prec.highest(keymap.of([
+    {
+        key: "Space",
+        run: (view: EditorView) => {
+            if (view.composing) return false;
+
+            const state = view.state;
+            const ranges = state.selection.ranges;
+            if (ranges.length !== 1) return false;
+
+            const range = ranges[0];
+            if (!range.empty) return false;
+
+            const pos = range.head;
+            const doc = state.doc;
+            const line = doc.lineAt(pos);
+            const text = line.text;
+            const trimmed = text.trimStart();
+
+            // Case 1: 코드블록 토글 (```> / ```python> / ~~~>) — 세모 왼쪽 또는 오른쪽
+            if ((trimmed.startsWith("```") || trimmed.startsWith("~~~")) && /^(?:```|~~~).*>\s*$/.test(trimmed)) {
+                const rangeFrom = getToggleFocusPos(doc, line);
+                if (rangeFrom === -1) return false;
+                const rangeTo = rangeFrom + trimmed.length;
+
+                if (pos === rangeFrom || pos === rangeTo) {
+                    const endToken = trimmed.startsWith("```") ? "```" : "~~~";
+                    for (let k = line.number + 1; k <= doc.lines; k++) {
+                        if (doc.line(k).text.trimStart().startsWith(endToken)) {
+                            ToggleWidget.toggleFold(view, line.to, doc.line(k).to);
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            // Case 2: 일반 토글 (|>) — 세모 바로 왼쪽(line.from)에서만 발동
+            if (pos === line.from && getToggleFocusPos(doc, line) === line.from) {
+                const endLineNo = findMatchingEndLine(doc, line.number);
+                if (endLineNo !== -1) {
+                    ToggleWidget.toggleFold(view, line.to, doc.line(endLineNo).to);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    },
+    {
+        key: "ArrowDown",
+        run: (view: EditorView) => {
+            if (view.composing) return false;
+
+            const state = view.state;
+            const ranges = state.selection.ranges;
+            if (ranges.length !== 1) return false;
+
+            const range = ranges[0];
+            if (!range.empty) return false;
+
+            const doc = state.doc;
+            const curBlock = view.lineBlockAt(range.head);
+            if (curBlock.to >= doc.length) return false;
+
+            const defaultTarget = view.moveVertically(range, true);
+            // 소프트 랩(줄바꿈) 내부 이동이라면 기본 동작에 위임
+            if (defaultTarget.head <= curBlock.to) return false;
+
+            const nextBlock = view.lineBlockAt(curBlock.to + 1);
+            const nextLine = doc.lineAt(nextBlock.from);
+            const focusPos = getToggleFocusPos(doc, nextLine);
+
+            // 기본 이동이 다음 토글 줄을 건너뛰거나 숨겨진 fold 영역 뒤쪽으로 튄 경우에만 세모 왼쪽으로 안착
+            if (focusPos !== -1 && defaultTarget.head > nextLine.to) {
+                view.dispatch({
+                    selection: { anchor: focusPos },
+                    scrollIntoView: true,
+                    userEvent: "select"
+                });
+                return true;
+            }
+
+            return false;
+        }
+    },
+    {
+        key: "ArrowUp",
+        run: (view: EditorView) => {
+            if (view.composing) return false;
+
+            const state = view.state;
+            const ranges = state.selection.ranges;
+            if (ranges.length !== 1) return false;
+
+            const range = ranges[0];
+            if (!range.empty) return false;
+
+            const doc = state.doc;
+            const curBlock = view.lineBlockAt(range.head);
+            if (curBlock.from <= 0) return false;
+
+            const defaultTarget = view.moveVertically(range, false);
+            // 소프트 랩(줄바꿈) 내부 이동이라면 기본 동작에 위임
+            if (defaultTarget.head >= curBlock.from) return false;
+
+            const prevBlock = view.lineBlockAt(curBlock.from - 1);
+            const prevLine = doc.lineAt(prevBlock.from);
+            const focusPos = getToggleFocusPos(doc, prevLine);
+
+            // 기본 이동이 이전 토글 줄을 건너뛰거나 숨겨진 fold 영역 뒤쪽으로 튄 경우에만 세모 왼쪽으로 안착
+            if (focusPos !== -1 && (defaultTarget.head < prevLine.from || defaultTarget.head > prevLine.to)) {
+                view.dispatch({
+                    selection: { anchor: focusPos },
+                    scrollIntoView: true,
+                    userEvent: "select"
+                });
+                return true;
+            }
+
+            return false;
+        }
+    }
+]));
+
 export const toggleExtension: Extension = [
     notionFoldService,
     togglePlugin,
-    instantToggleKeymap
+    instantToggleKeymap,
+    spaceToggleKeymap
 ];
